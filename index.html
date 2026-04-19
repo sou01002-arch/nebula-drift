@@ -1,0 +1,497 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>NEBULA DRIFT</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body {
+    background: #000;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    min-height: 100vh;
+    font-family: 'Courier New', monospace;
+    overflow: hidden;
+    user-select: none;
+}
+#wrap { position: relative; }
+canvas {
+    display: block;
+    border: 1px solid rgba(80, 180, 255, 0.25);
+    box-shadow: 0 0 40px rgba(80, 160, 255, 0.15);
+}
+#hud {
+    position: absolute;
+    top: 12px;
+    left: 14px;
+    color: rgba(190, 225, 255, 0.9);
+    font-size: 15px;
+    pointer-events: none;
+    line-height: 1.7;
+    text-shadow: 0 0 8px rgba(100, 200, 255, 0.7);
+}
+#hudRight {
+    position: absolute;
+    top: 12px;
+    right: 14px;
+    color: rgba(190, 225, 255, 0.6);
+    font-size: 13px;
+    text-align: right;
+    pointer-events: none;
+    text-shadow: 0 0 6px rgba(100, 200, 255, 0.5);
+}
+#overlay {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 15, 0.88);
+    color: #fff;
+    text-align: center;
+    gap: 10px;
+}
+.ov-title {
+    font-size: 52px;
+    letter-spacing: 6px;
+    color: #64c8ff;
+    text-shadow: 0 0 25px rgba(100, 200, 255, 0.9), 0 0 60px rgba(100, 200, 255, 0.3);
+    margin-bottom: 6px;
+}
+.ov-sub { font-size: 14px; color: rgba(180, 220, 255, 0.7); letter-spacing: 1px; }
+.ov-rule { font-size: 13px; color: rgba(160, 200, 255, 0.6); margin: 2px 0; }
+.ov-divider { width: 260px; border: none; border-top: 1px solid rgba(100, 180, 255, 0.3); margin: 10px auto; }
+.ov-score { font-size: 28px; color: #ffe064; text-shadow: 0 0 15px rgba(255, 220, 100, 0.7); }
+.btn {
+    margin-top: 18px;
+    padding: 11px 44px;
+    font-size: 18px;
+    font-family: 'Courier New', monospace;
+    background: transparent;
+    border: 2px solid #64c8ff;
+    color: #64c8ff;
+    cursor: pointer;
+    letter-spacing: 2px;
+    text-shadow: 0 0 8px rgba(100, 200, 255, 0.7);
+    box-shadow: 0 0 18px rgba(100, 200, 255, 0.25);
+    transition: background 0.2s, box-shadow 0.2s;
+}
+.btn:hover {
+    background: rgba(100, 200, 255, 0.12);
+    box-shadow: 0 0 30px rgba(100, 200, 255, 0.45);
+}
+.btn.red { border-color: #ff6464; color: #ff6464; text-shadow: 0 0 8px rgba(255, 100, 100, 0.7); box-shadow: 0 0 18px rgba(255, 100, 100, 0.25); }
+.btn.red:hover { background: rgba(255, 100, 100, 0.12); box-shadow: 0 0 30px rgba(255, 100, 100, 0.45); }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="hud">
+    <div id="hScore">SCORE: 0</div>
+    <div id="hLives">LIVES: ♦♦♦</div>
+    <div id="hShield">SHIELD: ████████</div>
+  </div>
+  <div id="hudRight">
+    <div id="hLevel">LEVEL 1</div>
+  </div>
+  <div id="overlay">
+    <div class="ov-title">NEBULA DRIFT</div>
+    <div class="ov-sub">宇宙の霧の中を漂う探索機を操縦せよ</div>
+    <hr class="ov-divider">
+    <div class="ov-rule">移動 ─── WASD / 矢印キー</div>
+    <div class="ov-rule">シールド ─── スペース / Shift（エネルギー消費）</div>
+    <hr class="ov-divider">
+    <div class="ov-rule" style="color:rgba(120,220,150,0.7)">◆ 光るオーブを集めてスコアを稼げ</div>
+    <div class="ov-rule" style="color:rgba(255,120,80,0.7)">◆ 赤いデブリに当たるとライフが減る</div>
+    <div class="ov-rule" style="color:rgba(100,220,255,0.7)">◆ シールド中はデブリを弾き飛ばせる</div>
+    <button class="btn" id="startBtn">START GAME</button>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const W = 800, H = 580;
+canvas.width = W; canvas.height = H;
+
+const overlay  = document.getElementById('overlay');
+const hScore   = document.getElementById('hScore');
+const hLives   = document.getElementById('hLives');
+const hShield  = document.getElementById('hShield');
+const hLevel   = document.getElementById('hLevel');
+
+// ───── state ─────
+let gs = 'title';
+let score, lives, shield, shieldCD, level, frame, rafId;
+let player, stars, orbs, debris, particles, floatTexts;
+let scrollX = 0, scrollY = 0;
+const keys = {};
+
+// ───── input ─────
+document.addEventListener('keydown', e => {
+    keys[e.code] = true;
+    if (e.code === 'Space') e.preventDefault();
+});
+document.addEventListener('keyup', e => { keys[e.code] = false; });
+
+function startGame() {
+    cancelAnimationFrame(rafId);
+    score = 0; lives = 3; shield = 100; shieldCD = 0; level = 1; frame = 0;
+    scrollX = 0; scrollY = 0;
+    player = mkPlayer();
+    orbs = []; debris = []; particles = []; floatTexts = [];
+    initStars();
+    gs = 'playing';
+    overlay.style.display = 'none';
+    rafId = requestAnimationFrame(loop);
+}
+
+document.getElementById('startBtn').addEventListener('click', startGame);
+
+// ───── stars ─────
+function initStars() {
+    stars = Array.from({length: 220}, () => ({
+        x: Math.random() * W,
+        y: Math.random() * H,
+        r: Math.random() * 1.8 + 0.3,
+        b: Math.random(),
+        ts: Math.random() * 0.03 + 0.005,
+        layer: Math.floor(Math.random() * 3)
+    }));
+}
+
+// ───── player ─────
+function mkPlayer() {
+    return { x: W/2, y: H/2, vx: 0, vy: 0, size: 11, trail: [], angle: -Math.PI/2, inv: 0, shielding: false };
+}
+
+// ───── orb ─────
+function spawnOrb() {
+    const {x, y} = edgePos(30);
+    const dx = W/2 - x + (Math.random()-0.5)*200;
+    const dy = H/2 - y + (Math.random()-0.5)*200;
+    const d  = Math.hypot(dx, dy) || 1;
+    const sp = 0.8 + Math.random() * 0.5;
+    orbs.push({ x, y, vx: dx/d*sp, vy: dy/d*sp, size: Math.random()*7+5, hue: Math.random()*60+160, pulse: Math.random()*6.28 });
+}
+
+// ───── debris ─────
+function spawnDebris() {
+    const {x, y} = edgePos(40);
+    const tx = Math.random() * W, ty = Math.random() * H;
+    const d  = Math.hypot(tx-x, ty-y) || 1;
+    const sp = 1.4 + level * 0.25 + Math.random() * 1.2;
+    debris.push({
+        x, y,
+        vx: (tx-x)/d*sp, vy: (ty-y)/d*sp,
+        size: Math.random()*14+9,
+        rot: Math.random()*6.28,
+        rotS: (Math.random()-0.5)*0.09,
+        hue: Math.random()*30,
+        verts: Math.floor(Math.random()*4)+4
+    });
+}
+
+function edgePos(pad) {
+    const side = Math.floor(Math.random()*4);
+    if (side===0) return {x: Math.random()*W, y: -pad};
+    if (side===1) return {x: W+pad, y: Math.random()*H};
+    if (side===2) return {x: Math.random()*W, y: H+pad};
+    return {x: -pad, y: Math.random()*H};
+}
+
+// ───── particles ─────
+function burst(x, y, hue, n=10, speed=3) {
+    for (let i=0; i<n; i++) {
+        const a = Math.random()*6.28, s = Math.random()*speed+0.5;
+        particles.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s,
+            size: Math.random()*3.5+0.8, hue, life: 1, decay: Math.random()*0.025+0.015 });
+    }
+}
+
+function floatText(x, y, text, color='#ffe064') {
+    floatTexts.push({ x, y, text, color, life: 1, vy: -1.2 });
+}
+
+// ───── draw helpers ─────
+function drawStars() {
+    for (const s of stars) {
+        s.b = Math.max(0.15, Math.min(1, s.b + s.ts * (Math.random()>0.5?1:-1)));
+        const lsp = [0.08, 0.22, 0.5][s.layer];
+        let sx = ((s.x + scrollX * lsp) % W + W) % W;
+        let sy = ((s.y + scrollY * lsp) % H + H) % H;
+        ctx.beginPath();
+        ctx.arc(sx, sy, s.r, 0, 6.28);
+        ctx.fillStyle = `rgba(200,220,255,${s.b*0.75})`;
+        ctx.fill();
+    }
+}
+
+function drawNebula(t) {
+    const cx1 = W/2 + Math.sin(t*0.00025)*180;
+    const cy1 = H/2 + Math.cos(t*0.00035)*130;
+    const g1  = ctx.createRadialGradient(cx1,cy1,0,cx1,cy1,370);
+    g1.addColorStop(0,'rgba(15,0,45,0.35)');
+    g1.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle = g1; ctx.fillRect(0,0,W,H);
+
+    const cx2 = W/2 + Math.cos(t*0.00018)*230;
+    const cy2 = H/2 + Math.sin(t*0.00042)*100;
+    const g2  = ctx.createRadialGradient(cx2,cy2,0,cx2,cy2,300);
+    g2.addColorStop(0,'rgba(0,18,55,0.28)');
+    g2.addColorStop(1,'rgba(0,0,0,0)');
+    ctx.fillStyle = g2; ctx.fillRect(0,0,W,H);
+}
+
+function drawPlayer(p) {
+    // trail
+    for (let i=0; i<p.trail.length; i++) {
+        const t = p.trail[i];
+        const a = (i/p.trail.length)*0.35;
+        ctx.beginPath();
+        ctx.arc(t.x, t.y, p.size*0.45*(i/p.trail.length), 0, 6.28);
+        ctx.fillStyle = `rgba(80,180,255,${a})`;
+        ctx.fill();
+    }
+    // shield ring
+    if (p.shielding) {
+        const pulse = 0.55 + Math.sin(frame*0.28)*0.2;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size+10, 0, 6.28);
+        ctx.strokeStyle = `rgba(80,255,190,${pulse})`; ctx.lineWidth = 2.5; ctx.stroke();
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size+18, 0, 6.28);
+        ctx.strokeStyle = `rgba(80,255,190,0.15)`; ctx.lineWidth = 7; ctx.stroke();
+    }
+    // invincibility blink
+    if (p.inv > 0 && Math.floor(frame/4)%2===1) return;
+
+    // glow
+    const gr = ctx.createRadialGradient(p.x,p.y,0,p.x,p.y,p.size*2.8);
+    gr.addColorStop(0,'rgba(140,215,255,0.75)');
+    gr.addColorStop(0.45,'rgba(90,170,255,0.3)');
+    gr.addColorStop(1,'rgba(40,90,255,0)');
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size*2.8,0,6.28); ctx.fillStyle=gr; ctx.fill();
+
+    // ship body
+    ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.angle);
+    ctx.beginPath();
+    ctx.moveTo(0,-p.size);
+    ctx.lineTo(p.size*0.65, p.size*0.65);
+    ctx.lineTo(0, p.size*0.25);
+    ctx.lineTo(-p.size*0.65, p.size*0.65);
+    ctx.closePath();
+    const sg = ctx.createLinearGradient(0,-p.size,0,p.size*0.65);
+    sg.addColorStop(0,'#b0ecff'); sg.addColorStop(1,'#3870ff');
+    ctx.fillStyle = sg; ctx.fill();
+    ctx.strokeStyle = 'rgba(200,240,255,0.7)'; ctx.lineWidth = 1; ctx.stroke();
+    // engine glow
+    ctx.beginPath(); ctx.arc(0, p.size*0.2, p.size*0.3, 0, 6.28);
+    ctx.fillStyle = 'rgba(100,210,255,0.55)'; ctx.fill();
+    ctx.restore();
+}
+
+function drawOrb(o) {
+    o.pulse += 0.05;
+    const sc = 1 + Math.sin(o.pulse)*0.25;
+    const gr = ctx.createRadialGradient(o.x,o.y,0,o.x,o.y,o.size*2.4*sc);
+    gr.addColorStop(0,`hsla(${o.hue},100%,75%,0.85)`);
+    gr.addColorStop(0.5,`hsla(${o.hue},100%,60%,0.3)`);
+    gr.addColorStop(1,`hsla(${o.hue},100%,50%,0)`);
+    ctx.beginPath(); ctx.arc(o.x,o.y,o.size*2.4*sc,0,6.28); ctx.fillStyle=gr; ctx.fill();
+    ctx.beginPath(); ctx.arc(o.x,o.y,o.size*0.65*sc,0,6.28);
+    ctx.fillStyle=`hsla(${o.hue},100%,88%,0.9)`; ctx.fill();
+}
+
+function drawDebris(d) {
+    d.rot += d.rotS;
+    ctx.save(); ctx.translate(d.x,d.y); ctx.rotate(d.rot);
+    ctx.shadowBlur = 12; ctx.shadowColor = `hsla(${d.hue},100%,55%,0.5)`;
+    ctx.beginPath();
+    for (let i=0; i<d.verts; i++) {
+        const a = (i/d.verts)*6.28;
+        const r = d.size*(0.68+Math.sin(i*2.1+d.hue)*0.32);
+        i===0 ? ctx.moveTo(Math.cos(a)*r, Math.sin(a)*r)
+              : ctx.lineTo(Math.cos(a)*r, Math.sin(a)*r);
+    }
+    ctx.closePath();
+    const dg = ctx.createRadialGradient(0,0,0,0,0,d.size);
+    dg.addColorStop(0,`hsla(${d.hue+20},80%,65%,0.85)`);
+    dg.addColorStop(1,`hsla(${d.hue},100%,38%,0.9)`);
+    ctx.fillStyle = dg; ctx.fill();
+    ctx.strokeStyle = `hsla(${d.hue+30},100%,72%,0.5)`;
+    ctx.lineWidth = 1; ctx.stroke();
+    ctx.restore(); ctx.shadowBlur = 0;
+}
+
+// ───── game over ─────
+function gameOver() {
+    gs = 'over';
+    overlay.style.display = 'flex';
+    overlay.innerHTML = `
+      <div class="ov-title" style="color:#ff6464;text-shadow:0 0 25px rgba(255,100,100,0.9),0 0 60px rgba(255,100,100,0.3)">GAME OVER</div>
+      <div class="ov-score">FINAL SCORE: ${score.toLocaleString()}</div>
+      <div class="ov-sub" style="margin-top:4px">到達レベル: ${level}</div>
+      <hr class="ov-divider">
+      <button class="btn red" id="startBtn">RETRY</button>
+    `;
+    document.getElementById('startBtn').addEventListener('click', startGame);
+}
+
+// ───── HUD ─────
+function updateHUD() {
+    hScore.textContent = `SCORE: ${score.toLocaleString()}`;
+    hLives.textContent = `LIVES: ${'♦'.repeat(lives)}${'◇'.repeat(Math.max(0,3-lives))}`;
+    const bars = Math.round(shield/12.5);
+    hShield.textContent = `SHIELD: ${'█'.repeat(bars)}${'░'.repeat(8-bars)}`;
+    hShield.style.color = shield < 25 ? 'rgba(255,100,100,0.9)' : 'rgba(190,225,255,0.9)';
+    hLevel.textContent  = `LEVEL ${level}`;
+}
+
+// ───── main loop ─────
+let lastT = 0;
+function loop(t) {
+    if (gs !== 'playing') return;
+    rafId = requestAnimationFrame(loop);
+    frame++;
+
+    ctx.fillStyle = '#00000a'; ctx.fillRect(0,0,W,H);
+    drawNebula(t);
+    drawStars();
+
+    // ── player input ──
+    const shiftKey = keys['Space'] || keys['ShiftLeft'] || keys['ShiftRight'];
+    player.shielding = shiftKey && shield > 0;
+
+    if (!shiftKey) {
+        const acc = 0.28;
+        if (keys['ArrowLeft']  || keys['KeyA']) player.vx -= acc;
+        if (keys['ArrowRight'] || keys['KeyD']) player.vx += acc;
+        if (keys['ArrowUp']    || keys['KeyW']) player.vy -= acc;
+        if (keys['ArrowDown']  || keys['KeyS']) player.vy += acc;
+    }
+
+    // shield energy
+    if (player.shielding) {
+        shield = Math.max(0, shield - 0.75);
+        shieldCD = 70;
+    } else {
+        if (shieldCD > 0) shieldCD--;
+        else shield = Math.min(100, shield + 0.28);
+    }
+
+    // friction + clamp
+    player.vx *= 0.945; player.vy *= 0.945;
+    const spd = Math.hypot(player.vx, player.vy);
+    const maxSpd = 5.2;
+    if (spd > maxSpd) { player.vx = player.vx/spd*maxSpd; player.vy = player.vy/spd*maxSpd; }
+
+    player.x += player.vx; player.y += player.vy;
+    if (player.x < -20) player.x = W+20;
+    if (player.x > W+20) player.x = -20;
+    if (player.y < -20) player.y = H+20;
+    if (player.y > H+20) player.y = -20;
+
+    if (spd > 0.4) player.angle = Math.atan2(player.vy, player.vx) + Math.PI/2;
+
+    scrollX -= player.vx*0.4; scrollY -= player.vy*0.4;
+
+    player.trail.unshift({x: player.x, y: player.y});
+    if (player.trail.length > 18) player.trail.pop();
+    if (player.inv > 0) player.inv--;
+
+    // ── spawn ──
+    const orbInt   = Math.max(55, 115 - level*5);
+    const debrisInt = Math.max(35, 95 - level*5);
+    if (frame % orbInt   === 0) spawnOrb();
+    if (frame % debrisInt === 0) spawnDebris();
+    // level up
+    if (frame % 600 === 0) {
+        level = Math.min(10, level+1);
+        burst(player.x, player.y, 200, 22, 4);
+        floatText(player.x, player.y-30, `LEVEL ${level}!`, '#64c8ff');
+    }
+    // passive score
+    if (frame % 30 === 0) score += level;
+
+    // ── orbs ──
+    orbs = orbs.filter(o => {
+        o.x += o.vx; o.y += o.vy;
+        if (o.x<-80||o.x>W+80||o.y<-80||o.y>H+80) return false;
+        const dist = Math.hypot(o.x-player.x, o.y-player.y);
+        if (dist < player.size + o.size) {
+            const pts = 10 * level;
+            score += pts;
+            burst(o.x, o.y, o.hue, 14);
+            floatText(o.x, o.y, `+${pts}`, '#ffe064');
+            return false;
+        }
+        drawOrb(o); return true;
+    });
+
+    // ── debris ──
+    debris = debris.filter(d => {
+        d.x += d.vx; d.y += d.vy;
+        if (d.x<-90||d.x>W+90||d.y<-90||d.y>H+90) return false;
+        if (player.inv === 0) {
+            const dx = d.x-player.x, dy = d.y-player.y;
+            const dist = Math.hypot(dx,dy);
+            if (dist < player.size + d.size*0.68) {
+                if (player.shielding && shield > 0) {
+                    shield = Math.max(0, shield - 28);
+                    burst(d.x, d.y, 160, 14);
+                    floatText(d.x, d.y-20, 'BLOCKED!', '#64ffb4');
+                    const n = dist||1; d.vx=(dx/n)*5; d.vy=(dy/n)*5;
+                } else {
+                    lives--;
+                    player.inv = 130;
+                    burst(player.x, player.y, 10, 22);
+                    floatText(player.x, player.y-30, 'DAMAGE!', '#ff6464');
+                    if (lives <= 0) { gameOver(); return false; }
+                }
+            }
+        }
+        drawDebris(d); return true;
+    });
+
+    // ── particles ──
+    particles = particles.filter(p => {
+        p.x += p.vx; p.y += p.vy; p.vx *= 0.93; p.vy *= 0.93; p.life -= p.decay;
+        if (p.life <= 0) return false;
+        ctx.beginPath(); ctx.arc(p.x,p.y,p.size*p.life,0,6.28);
+        ctx.fillStyle = `hsla(${p.hue},100%,70%,${p.life*0.85})`; ctx.fill();
+        return true;
+    });
+
+    // ── float texts ──
+    floatTexts = floatTexts.filter(ft => {
+        ft.y += ft.vy; ft.life -= 0.022;
+        if (ft.life <= 0) return false;
+        ctx.globalAlpha = ft.life;
+        ctx.font = 'bold 14px Courier New';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = ft.color;
+        ctx.shadowBlur = 8; ctx.shadowColor = ft.color;
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+        return true;
+    });
+    ctx.textAlign = 'left';
+
+    drawPlayer(player);
+    updateHUD();
+}
+
+// ───── title screen idle ─────
+initStars();
+(function titleLoop(t) {
+    if (gs !== 'title') return;
+    requestAnimationFrame(titleLoop);
+    ctx.fillStyle = '#00000a'; ctx.fillRect(0,0,W,H);
+    drawNebula(t); drawStars();
+})();
+</script>
+</body>
+</html>
